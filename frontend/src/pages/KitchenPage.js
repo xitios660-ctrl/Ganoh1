@@ -2041,9 +2041,19 @@ export const KitchenPage = () => {
                     {/* Orders detail */}
                     <div className="mt-2 pt-2 border-t space-y-1">
                       {debt.orders.map((order, oidx) => (
-                        <div key={oidx} className="flex justify-between text-xs text-muted-foreground">
-                          <span>{new Date(order.date).toLocaleDateString('pt-BR')} - {order.items?.map(i => i.name).join(', ')}</span>
-                          <span>{formatCurrency(order.total)}</span>
+                        <div key={order.id || oidx} className="space-y-1 py-1 text-xs text-muted-foreground">
+                          <div className="flex justify-between gap-2 font-medium">
+                            <span>{new Date(order.date).toLocaleDateString('pt-BR')}</span>
+                            <span className="shrink-0">Total {formatCurrency(order.total)}</span>
+                          </div>
+                          {(order.items || []).map((item, index) => (
+                            <div key={index} className="flex justify-between gap-2">
+                              <span className="min-w-0 break-words">{item.quantity ?? 1}× {item.name}</span>
+                              {item.price != null && (
+                                <span className="shrink-0">{formatCurrency(item.price)} un.</span>
+                              )}
+                            </div>
+                          ))}
                         </div>
                       ))}
                     </div>
