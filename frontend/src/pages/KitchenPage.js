@@ -1277,7 +1277,7 @@ export const KitchenPage = () => {
   };
 
   const handleSetCashBalance = () => {
-    setNewCashBalance(cashDrawer.initial_balance?.toString() || '0');
+    setNewCashBalance('');
     setShowCashBalanceDialog(true);
   };
 
@@ -1289,13 +1289,13 @@ export const KitchenPage = () => {
     }
     
     try {
-      const currentBalance = cashDrawer.initial_balance || 0;
+      const currentBalance = cashDrawer.current_balance || 0;
       const response = await axios.post(`${API}/cash/${store}/set-balance`, {
         balance: value,
         notes: `Ajustado de R$ ${currentBalance.toFixed(2)} para R$ ${value.toFixed(2)}`
       });
       
-      toast.success(`Saldo inicial ajustado para R$ ${value.toFixed(2)}`);
+      toast.success(`Saldo da gaveta ajustado para R$ ${value.toFixed(2)}`);
       setCashDrawer(response.data);
       setShowCashBalanceDialog(false);
       setNewCashBalance('');
@@ -2682,12 +2682,12 @@ export const KitchenPage = () => {
           </DialogHeader>
           <div className="space-y-4">
             <div className="bg-gray-50 rounded-lg p-3 text-center">
-              <p className="text-xs text-muted-foreground">Saldo inicial atual</p>
-              <p className="text-xl font-bold">{formatCurrency(cashDrawer.initial_balance || 0)}</p>
+              <p className="text-xs text-muted-foreground">Saldo calculado pelo sistema</p>
+              <p className="text-xl font-bold">{formatCurrency(cashDrawer.current_balance || 0)}</p>
             </div>
             
             <div>
-              <Label className="text-sm">Novo saldo inicial (R$)</Label>
+              <Label className="text-sm">Dinheiro contado na gaveta (R$)</Label>
               <Input
                 type="number"
                 step="0.01"
@@ -2699,7 +2699,7 @@ export const KitchenPage = () => {
                 autoFocus
               />
               <p className="text-xs text-muted-foreground mt-1">
-                Este valor é o dinheiro que já estava no caixa. Não conta como venda.
+                A contagem atualiza o saldo da gaveta. As próximas entradas e retiradas serão somadas a partir deste valor, sem alterar o faturamento.
               </p>
             </div>
             
