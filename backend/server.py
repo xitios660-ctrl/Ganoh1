@@ -2242,6 +2242,7 @@ async def set_cash_balance(store: StoreLocation, data: CashBalanceAdjust):
             "store": store.value,
             "balance": round(data.balance, 2),
             "last_reset_at": reset_at,
+            "last_reset_at": reset_at,
             "notes": data.notes or "Saldo inicial",
             "created_at": now_brazil.isoformat(),
             "updated_at": now_brazil.isoformat(),
