@@ -868,7 +868,7 @@
   background: rgba(255, 75, 90, 0.6) !important;
 }
 
-/* Mini grid (Saldo Inicial / Vendas / Retiradas) */
+/* Drawer breakdown */
 [data-testid="kitchen-page"] .kc-mini-grid {
   position: relative;
   display: grid;

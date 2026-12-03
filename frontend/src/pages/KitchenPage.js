@@ -589,6 +589,9 @@ export const KitchenPage = () => {
   const [newPrazoCustomer, setNewPrazoCustomer] = useState({ name: '', phone: '', notes: '' });
   // Cash drawer state
   const [cashDrawer, setCashDrawer] = useState({ cash_in: 0, withdrawals: 0, current_balance: 0, withdrawal_history: [] });
+  const drawerReadVersion = useRef(0);
+  const drawerWritePending = useRef(false);
+  const [isSavingDrawer, setIsSavingDrawer] = useState(false);
   const [showWithdrawDialog, setShowWithdrawDialog] = useState(false);
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [withdrawCategory, setWithdrawCategory] = useState('outros');
@@ -735,6 +738,7 @@ export const KitchenPage = () => {
   }, [store, startAlarmLoop]);
 
   const fetchSecondaryData = useCallback(async () => {
+    const drawerVersion = drawerWritePending.current ? null : ++drawerReadVersion.current;
     try {
       const settled = await Promise.allSettled([
         axios.get(`${API}/cash/${store}/today`),
@@ -744,7 +748,7 @@ export const KitchenPage = () => {
         axios.get(`${API}/kitchen/adicionais`),
         axios.get(`${API}/kitchen/menu/${store}`),
         axios.get(`${API}/prazo/customers?store=${store}`),
-        axios.get(`${API}/cash/${store}/drawer`),
+        drawerVersion === null ? Promise.resolve(null) : axios.get(`${API}/cash/${store}/drawer`),
         axios.get(`${API}/pix-adjustments/${store}`),
         axios.get(`${API}/prazo/payments-history?store=${store}&limit=50`)
       ]);
@@ -760,7 +764,9 @@ export const KitchenPage = () => {
       if (adicionaisRes) setAdicionais(adicionaisRes.data.adicionais || []);
       if (menuRes) setMenuItems(menuRes.data.items || []);
       if (prazoCustomersRes) setPrazoCustomers(prazoCustomersRes.data.customers || []);
-      if (cashDrawerRes) setCashDrawer(cashDrawerRes.data);
+      if (cashDrawerRes && drawerVersion === drawerReadVersion.current) {
+        setCashDrawer(cashDrawerRes.data);
+      }
       if (pixAdjRes) setPixAdjustments(pixAdjRes.data);
       if (prazoHistoryRes) setPrazoPaymentHistory(prazoHistoryRes.data.payments || []);
     } catch (_error) {
@@ -1242,6 +1248,20 @@ export const KitchenPage = () => {
     }
   };
 
+  const beginDrawerWrite = () => {
+    if (drawerWritePending.current) return false;
+    drawerWritePending.current = true;
+    drawerReadVersion.current += 1;
+    setIsSavingDrawer(true);
+    return true;
+  };
+
+  const finishDrawerWrite = () => {
+    drawerWritePending.current = false;
+    setIsSavingDrawer(false);
+    void fetchSecondaryData();
+  };
+
   const handleCashWithdraw = async () => {
     if (!withdrawAmount || isNaN(parseFloat(withdrawAmount)) || parseFloat(withdrawAmount) <= 0) {
       toast.error('Digite um valor válido');
@@ -1253,6 +1273,7 @@ export const KitchenPage = () => {
       return;
     }
     
+    if (!beginDrawerWrite()) return;
     try {
       const response = await axios.post(`${API}/cash/${store}/withdraw`, {
         amount: parseFloat(withdrawAmount),
@@ -1269,10 +1290,12 @@ export const KitchenPage = () => {
         setWithdrawAmount('');
         setWithdrawCategory('outros');
         setWithdrawDescription('');
-        fetchData();
+        setCashDrawer(previous => ({ ...previous, current_balance: response.data.current_balance }));
       }
     } catch (error) {
       toast.error(error.response?.data?.detail || 'Erro ao retirar do caixa');
+    } finally {
+      finishDrawerWrite();
     }
   };
 
@@ -1288,6 +1311,7 @@ export const KitchenPage = () => {
       return;
     }
     
+    if (!beginDrawerWrite()) return;
     try {
       const currentBalance = cashDrawer.current_balance || 0;
       const response = await axios.post(`${API}/cash/${store}/set-balance`, {
@@ -1301,22 +1325,26 @@ export const KitchenPage = () => {
       setNewCashBalance('');
     } catch (error) {
       toast.error('Erro ao ajustar saldo');
+    } finally {
+      finishDrawerWrite();
     }
   };
 
   const handleZeroCash = async () => {
-    if (!window.confirm('Tem certeza que deseja ZERAR o caixa completamente?\n\nIsso irá:\n• Zerar o saldo inicial\n• Limpar histórico de retiradas')) {
+    if (!window.confirm('Tem certeza que deseja zerar o saldo da gaveta? As movimentações de hoje continuam no histórico.')) {
       return;
     }
     
+    if (!beginDrawerWrite()) return;
     try {
-      // Reset entire cash drawer - set balance to 0 and clear history
       const response = await axios.post(`${API}/cash/${store}/reset`);
       
-      toast.success('Caixa zerado completamente!');
+      toast.success('Saldo da gaveta zerado!');
       setCashDrawer(response.data);
     } catch (error) {
       toast.error('Erro ao zerar o caixa');
+    } finally {
+      finishDrawerWrite();
     }
   };
 
@@ -1727,7 +1755,8 @@ export const KitchenPage = () => {
                     size="sm"
                     className="kc-stat-btn"
                     onClick={handleSetCashBalance}
-                    title="Ajustar saldo inicial"
+                    title="Conferir dinheiro na gaveta"
+                    disabled={isSavingDrawer}
                     data-testid="cash-edit-btn"
                   >
                     <Pencil className="h-3.5 w-3.5" />
@@ -1736,7 +1765,7 @@ export const KitchenPage = () => {
                     size="sm"
                     className="kc-stat-btn"
                     onClick={() => setShowWithdrawDialog(true)}
-                    disabled={(cashDrawer.current_balance || 0) <= 0}
+                    disabled={isSavingDrawer || (cashDrawer.current_balance || 0) <= 0}
                     data-testid="cash-withdraw-btn"
                   >
                     <Minus className="h-3.5 w-3.5 mr-1" /> Retirar
@@ -1745,7 +1774,7 @@ export const KitchenPage = () => {
                     size="sm"
                     className="kc-stat-btn kc-stat-btn--danger"
                     onClick={handleZeroCash}
-                    disabled={(cashDrawer.current_balance || 0) <= 0}
+                    disabled={isSavingDrawer || (cashDrawer.current_balance || 0) <= 0}
                     title="Zerar caixa"
                     data-testid="cash-zero-btn"
                   >
@@ -1755,12 +1784,16 @@ export const KitchenPage = () => {
               </div>
               <div className="kc-mini-grid">
                 <div className="kc-mini">
-                  <span className="kc-mini__label">Saldo Inicial</span>
+                  <span className="kc-mini__label">Saldo de partida</span>
                   <span className="kc-mini__value" data-testid="cash-initial">{formatCurrency(cashDrawer.initial_balance || 0)}</span>
                 </div>
                 <div className="kc-mini kc-mini--positive">
                   <span className="kc-mini__label">+ Vendas</span>
                   <span className="kc-mini__value" data-testid="cash-sales">+{formatCurrency(cashDrawer.total_cash_sales || 0)}</span>
+                </div>
+                <div className="kc-mini kc-mini--positive">
+                  <span className="kc-mini__label">+ Prazo em dinheiro</span>
+                  <span className="kc-mini__value">+{formatCurrency(cashDrawer.total_prazo_cash || 0)}</span>
                 </div>
                 <div className="kc-mini kc-mini--negative">
                   <span className="kc-mini__label">– Retiradas</span>
@@ -1768,7 +1801,7 @@ export const KitchenPage = () => {
                 </div>
               </div>
               <div className="kc-stat-hero__foot">
-                Hoje: +{formatCurrency(cashDrawer.today_cash_in || 0)} entradas · -{formatCurrency(cashDrawer.today_withdrawals || 0)} retiradas
+                Hoje: +{formatCurrency((cashDrawer.today_cash_in || 0) + (cashDrawer.today_prazo_cash || 0))} entradas em dinheiro · -{formatCurrency(cashDrawer.today_withdrawals || 0)} retiradas
               </div>
               {cashDrawer.withdrawal_history?.length > 0 && (
                 <div className="kc-list-block">
@@ -2662,7 +2695,7 @@ export const KitchenPage = () => {
                 size="sm" 
                 className="flex-1 bg-green-600 hover:bg-green-700" 
                 onClick={handleCashWithdraw}
-                disabled={!withdrawAmount || parseFloat(withdrawAmount) <= 0}
+                disabled={isSavingDrawer || !withdrawAmount || parseFloat(withdrawAmount) <= 0}
               >
                 Confirmar Retirada
               </Button>
@@ -2714,7 +2747,7 @@ export const KitchenPage = () => {
                 size="sm" 
                 className="flex-1 bg-green-600 hover:bg-green-700" 
                 onClick={handleConfirmCashBalance}
-                disabled={!newCashBalance || parseFloat(newCashBalance) < 0}
+                disabled={isSavingDrawer || !newCashBalance || parseFloat(newCashBalance) < 0}
               >
                 Salvar
               </Button>

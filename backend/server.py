@@ -2054,54 +2054,43 @@ async def get_cash_drawer(store: StoreLocation):
     last_reset_at = drawer_config.get("last_reset_at") if drawer_config else None
     last_reset_dt = _parse_iso_utc(last_reset_at)
     
-    # Cash orders since last reset — filtered in Python (timezone-safe)
+    # The physical count is a cutoff for the drawer balance, not the daily report.
     cash_query = {
         "store": store.value,
-        # Cash is received when a cash order is registered, before kitchen completion.
         "status": {"$in": ["received", "preparing", "ready", "delivered"]},
         "payment_method": "cash",
         "synthetic": {"$ne": True},
     }
-    cash_orders = await db.orders.find(cash_query, {"total": 1, "created_at": 1, "cash_recorded_at": 1, "manual_sale": 1}).to_list(100000)
-    cash_orders = _filter_cash_orders_since(cash_orders, last_reset_dt)
-    total_cash_sales = sum(o.get("total", 0) for o in cash_orders)
-    
-    # Prazo payments made in CASH since last reset
     prazo_cash_query = {"store": store.value, "payment_method": "cash"}
-    prazo_full_payments = _filter_since(
-        await db.prazo_payments.find(prazo_cash_query, {"_id": 0, "amount": 1, "created_at": 1}).to_list(10000),
-        last_reset_dt)
-    prazo_partial_payments = _filter_since(
-        await db.prazo_partial_payments.find(prazo_cash_query, {"_id": 0, "amount": 1, "created_at": 1}).to_list(10000),
-        last_reset_dt)
-    
-    # Crédito adicionado em dinheiro além da dívida — dinheiro físico que entrou no caixa
-    credit_topups = _filter_since(
-        await db.cash_credit_topups.find(prazo_cash_query, {"_id": 0, "amount": 1, "created_at": 1}).to_list(10000),
-        last_reset_dt)
-    total_credit_topups = sum(t.get("amount", 0) for t in credit_topups)
-    
-    total_prazo_cash = (sum(p.get("amount", 0) for p in prazo_full_payments)
-                        + sum(p.get("amount", 0) for p in prazo_partial_payments)
-                        + total_credit_topups)
-    
-    # Withdrawals since last reset
-    all_withdrawals = _filter_since(
-        await db.cash_withdrawals.find({"store": store.value}, {"_id": 0}).to_list(10000),
-        last_reset_dt)
-    total_withdrawn = sum(w.get("amount", 0) for w in all_withdrawals)
-    
-    # Today's data for display only (timezone-safe)
-    today_cash_orders = _filter_cash_orders_since(cash_orders, today_utc)
-    today_cash_in = sum(o.get("total", 0) for o in today_cash_orders)
-    
-    today_prazo_cash = (sum(p.get("amount", 0) for p in _filter_since(prazo_full_payments, today_utc))
-                        + sum(p.get("amount", 0) for p in _filter_since(prazo_partial_payments, today_utc))
-                        + sum(t.get("amount", 0) for t in _filter_since(credit_topups, today_utc)))
-    
-    today_withdrawals = _filter_since(all_withdrawals, today_utc)
+    cash_orders = await db.orders.find(
+        cash_query, {"total": 1, "created_at": 1, "cash_recorded_at": 1, "manual_sale": 1}
+    ).to_list(100000)
+    payment_projection = {"_id": 0, "amount": 1, "created_at": 1}
+    prazo_full_payments = await db.prazo_payments.find(prazo_cash_query, payment_projection).to_list(10000)
+    prazo_partial_payments = await db.prazo_partial_payments.find(prazo_cash_query, payment_projection).to_list(10000)
+    credit_topups = await db.cash_credit_topups.find(prazo_cash_query, payment_projection).to_list(10000)
+    withdrawals = await db.cash_withdrawals.find({"store": store.value}, {"_id": 0}).to_list(10000)
+
+    def sum_since(items, cutoff, key="amount"):
+        return sum(item.get(key, 0) for item in _filter_since(items, cutoff))
+
+    total_cash_sales = sum(o.get("total", 0) for o in _filter_cash_orders_since(cash_orders, last_reset_dt))
+    total_credit_topups = sum_since(credit_topups, last_reset_dt)
+    total_prazo_cash = (
+        sum_since(prazo_full_payments, last_reset_dt)
+        + sum_since(prazo_partial_payments, last_reset_dt)
+        + total_credit_topups
+    )
+    total_withdrawn = sum_since(withdrawals, last_reset_dt)
+    today_cash_in = sum(o.get("total", 0) for o in _filter_cash_orders_since(cash_orders, today_utc))
+    today_prazo_cash = (
+        sum_since(prazo_full_payments, today_utc)
+        + sum_since(prazo_partial_payments, today_utc)
+        + sum_since(credit_topups, today_utc)
+    )
+    today_withdrawals = _filter_since(withdrawals, today_utc)
     today_withdrawn = sum(w.get("amount", 0) for w in today_withdrawals)
-    
+
     # Current balance = initial + all sales since reset + prazo cash payments - all withdrawals since reset
     current_balance = initial_balance + total_cash_sales + total_prazo_cash - total_withdrawn
     
@@ -2217,38 +2206,24 @@ async def set_cash_balance(store: StoreLocation, data: CashBalanceAdjust):
     brazil_tz = pytz.timezone('America/Sao_Paulo')
     now_brazil = datetime.now(brazil_tz)
     
-    # Get current config
-    existing = await db.cash_drawer_config.find_one({"store": store.value})
-    
-    # Treat this action as a physical cash count / new opening balance.
-    # Without moving last_reset_at, historical withdrawals and sales are applied
-    # again to the newly entered amount, making the drawer appear to revert or drift
-    # after refresh/restart. Keep historical records for audit, but only count
-    # movements recorded from this reconciliation forward.
-    reset_at = datetime.now(timezone.utc).isoformat()
-    if existing:
-        await db.cash_drawer_config.update_one(
-            {"store": store.value},
-            {"$set": {
+    # The counted amount already includes earlier cash movements. Keep their
+    # records for the daily report but start the drawer balance at this amount.
+    reset_at = now_brazil.astimezone(timezone.utc).isoformat()
+    await db.cash_drawer_config.update_one(
+        {"store": store.value},
+        {
+            "$set": {
                 "balance": round(data.balance, 2),
                 "last_reset_at": reset_at,
                 "notes": data.notes or "Saldo conferido manualmente",
-                "updated_at": now_brazil.isoformat(),
-                "balance_reconciled_at": reset_at
-            }}
-        )
-    else:
-        await db.cash_drawer_config.insert_one({
-            "store": store.value,
-            "balance": round(data.balance, 2),
-            "last_reset_at": reset_at,
-            "last_reset_at": reset_at,
-            "notes": data.notes or "Saldo inicial",
-            "created_at": now_brazil.isoformat(),
-            "updated_at": now_brazil.isoformat(),
-            "balance_reconciled_at": reset_at
-        })
-    
+                "updated_at": reset_at,
+                "balance_reconciled_at": reset_at,
+            },
+            "$setOnInsert": {"created_at": reset_at},
+        },
+        upsert=True,
+    )
+
     # Return updated drawer status
     return await get_cash_drawer(store)
 
