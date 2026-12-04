@@ -618,7 +618,7 @@ export const KitchenPage = () => {
   const [abaterCustomer, setAbaterCustomer] = useState(null);
   const [abaterAmount, setAbaterAmount] = useState('');
   // Payment method state for prazo payments
-  const [prazoPaymentMethod, setPrazoPaymentMethod] = useState('cash');
+  const [prazoPaymentMethod, setPrazoPaymentMethod] = useState('');
   const [abaterPaymentMethod, setAbaterPaymentMethod] = useState('cash');
   const [prazoSearchTerm, setPrazoSearchTerm] = useState(''); // Search term for prazo customers
   
@@ -928,7 +928,7 @@ export const KitchenPage = () => {
   };
 
   const handlePayPrazo = async () => {
-    if (!selectedPrazoCustomer || !prazoPassword) return;
+    if (!selectedPrazoCustomer || !prazoPassword || !prazoPaymentMethod || isPaying) return;
     
     setIsPaying(true);
     try {
@@ -942,7 +942,7 @@ export const KitchenPage = () => {
       setShowPrazoPayDialog(false);
       setSelectedPrazoCustomer(null);
       setPrazoPassword('');
-      setPrazoPaymentMethod('cash');
+      setPrazoPaymentMethod('');
       fetchData();
     } catch (error) {
       toast.error(error.response?.data?.detail || 'Erro ao registrar pagamento');
@@ -2054,6 +2054,8 @@ export const KitchenPage = () => {
                           className="text-green-600 border-green-600 hover:bg-green-50 h-8 px-2"
                           onClick={() => {
                             setSelectedPrazoCustomer(debt);
+                            setPrazoPassword('');
+                            setPrazoPaymentMethod('');
                             setShowPrazoPayDialog(true);
                           }}
                           title="Registrar pagamento total"
@@ -2329,8 +2331,9 @@ export const KitchenPage = () => {
                 <p className="text-xs text-muted-foreground">{selectedPrazoCustomer.order_count} pedido(s) pendente(s)</p>
               </div>
               <div>
-                <Label className="text-sm">Forma de Pagamento</Label>
-                <div className="grid grid-cols-4 gap-1 mt-1">
+                <Label className="text-sm">Selecione como recebeu</Label>
+                <p className="text-xs text-muted-foreground">Use Dinheiro só quando o valor entrou na gaveta.</p>
+                <div className="grid grid-cols-2 gap-1 mt-1">
                   <Button 
                     type="button" 
                     size="sm" 
@@ -2338,7 +2341,7 @@ export const KitchenPage = () => {
                     className={`h-9 text-xs ${prazoPaymentMethod === 'cash' ? 'bg-green-600' : ''}`}
                     onClick={() => setPrazoPaymentMethod('cash')}
                   >
-                    <Banknote className="h-3 w-3 mr-1" /> Din
+                    <Banknote className="h-3 w-3 mr-1" /> Dinheiro
                   </Button>
                   <Button 
                     type="button" 
@@ -2380,14 +2383,14 @@ export const KitchenPage = () => {
                 />
               </div>
               <div className="flex gap-2">
-                <Button variant="outline" size="sm" className="flex-1" onClick={() => { setShowPrazoPayDialog(false); setPrazoPassword(''); setSelectedPrazoCustomer(null); setPrazoPaymentMethod('cash'); }}>
+                <Button variant="outline" size="sm" className="flex-1" onClick={() => { setShowPrazoPayDialog(false); setPrazoPassword(''); setSelectedPrazoCustomer(null); setPrazoPaymentMethod(''); }}>
                   Cancelar
                 </Button>
                 <Button 
                   size="sm"
                   className="flex-1 bg-green-600 hover:bg-green-700" 
                   onClick={handlePayPrazo}
-                  disabled={isPaying || !prazoPassword}
+                  disabled={isPaying || !prazoPassword || !prazoPaymentMethod}
                 >
                   {isPaying ? 'Processando...' : 'Confirmar Pagamento'}
                 </Button>

@@ -1,7 +1,7 @@
 """Prazo (Credit/Tab) Routes - Customer debts, payments, and credit management"""
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
-from typing import Optional
+from typing import Literal, Optional
 from datetime import datetime, timezone
 import uuid
 import re
@@ -40,6 +40,12 @@ class PrazoPayment(BaseModel):
     password: str
     amount: float = 0
     payment_method: str = "cash"
+
+class PrazoFullPayment(BaseModel):
+    password: str
+    amount: float = Field(gt=0, allow_inf_nan=False)
+    payment_method: Literal["cash", "pix", "debit", "credit"]
+
 
 class PrazoCreditAdd(BaseModel):
     amount: float = Field(gt=0, allow_inf_nan=False)
@@ -509,7 +515,7 @@ async def pay_prazo_order(order_id: str, payment: PrazoPayment):
     return {"success": True, "message": "Pagamento registrado"}
 
 @router.post("/pay-all/{customer_name}")
-async def pay_all_prazo_customer(customer_name: str, payment: PrazoPayment):
+async def pay_all_prazo_customer(customer_name: str, payment: PrazoFullPayment):
     """Mark all prazo orders for a customer as paid (requires password)"""
     _require_prazo_password(payment.password)
     

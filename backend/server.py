@@ -3548,6 +3548,12 @@ class PrazoPayment(BaseModel):
     password: str
     payment_method: str = "cash"  # cash, debit, credit, pix
 
+class PrazoFullPayment(BaseModel):
+    password: str
+    amount: float = Field(gt=0, allow_inf_nan=False)
+    payment_method: Literal["cash", "pix", "debit", "credit"]
+
+
 class PrazoCreditAdd(BaseModel):
     amount: float = Field(gt=0, allow_inf_nan=False)
     notes: Optional[str] = ""
@@ -3807,7 +3813,7 @@ async def pay_prazo_order(order_id: str, payment: PrazoPayment):
     return {"success": True, "message": "Pagamento registrado"}
 
 @api_router.post("/prazo/pay-all/{customer_name}")
-async def pay_all_prazo_customer(customer_name: str, payment: PrazoPayment):
+async def pay_all_prazo_customer(customer_name: str, payment: PrazoFullPayment):
     """Mark all prazo orders for a customer as paid (requires password)"""
     _require_prazo_password(payment.password)
     
